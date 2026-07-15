@@ -1,5 +1,11 @@
 const std = @import("std");
 
+fn monotonicNs() i128 {
+    var ts: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &ts);
+    return @as(i128, ts.sec) * std.time.ns_per_s + ts.nsec;
+}
+
 // C-ABI signatures exported by libqjs.so
 const QjsEvalFn = *const fn (
     input: [*]const u8,
@@ -82,5 +88,15 @@ pub fn main() !void {
         std.debug.print("\n{d} case(s) failed\n", .{failed});
         return error.TestFailed;
     }
+
+    const started = monotonicNs();
+    const interrupted = try run(&lib, alloc, "while (true) {}");
+    defer alloc.free(interrupted.text);
+    const elapsed_ms = @divTrunc(monotonicNs() - started, std.time.ns_per_ms);
+    if (interrupted.code != 1 or elapsed_ms > 1000) {
+        std.debug.print("FAIL [execution timeout] => (code={d}, {d}ms) {s}\n", .{ interrupted.code, elapsed_ms, interrupted.text });
+        return error.TestFailed;
+    }
+    std.debug.print("ok   [execution timeout] => {d}ms\n", .{elapsed_ms});
     std.debug.print("\nall cases passed\n", .{});
 }

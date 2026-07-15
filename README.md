@@ -10,6 +10,10 @@ int  qjs_eval(const uint8_t *input, size_t input_len, uint8_t **output_ptr, size
 void qjs_free(uint8_t *ptr, size_t len);
 ```
 
+Each evaluation is isolated and bounded to 16 MiB of QuickJS heap, 512 KiB of
+stack and 100 ms of execution time. The interrupt limit prevents a policy bug
+such as an infinite loop from blocking its host process.
+
 ## Build
 
 ```bash

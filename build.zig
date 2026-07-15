@@ -44,6 +44,7 @@ fn buildLib(
             .optimize = optimize,
         }),
     });
+    lib.root_module.strip = optimize != .Debug;
     addQuickjs(b, lib);
     return lib;
 }
