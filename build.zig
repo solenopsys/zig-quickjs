@@ -103,23 +103,11 @@ pub fn build(b: *std.Build) void {
         const lib = buildLib(b, "qjs", native_target, optimize);
         const install = b.addInstallArtifact(lib, .{});
 
-        // The runner must link libc so std.DynLib uses the real dlopen/dlsym
-        // loader (full ELF relocation), not Zig's ElfDynLib fallback. Pin the
-        // glibc version to the host's so Zig supplies its own start files
-        // instead of the system crt1.o (whose .sframe relocs the linker rejects).
-        const host = b.graph.host.result;
-        const runner_target = b.resolveTargetQuery(.{
-            .cpu_arch = host.cpu.arch,
-            .os_tag = .linux,
-            .abi = .gnu,
-            .glibc_version = host.os.version_range.linux.glibc,
-        });
-
         const runner = b.addExecutable(.{
             .name = "qjs-runner",
             .root_module = b.createModule(.{
                 .root_source_file = b.path("test/run_lib.zig"),
-                .target = runner_target,
+                .target = native_target,
                 .optimize = optimize,
             }),
         });
