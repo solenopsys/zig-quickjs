@@ -1,5 +1,4 @@
 const std = @import("std");
-const builtin = @import("builtin");
 
 const c_allocator = std.heap.c_allocator;
 
@@ -70,10 +69,16 @@ export fn qjs_set_host_fn(f: ?HostFn) void {
 
 /// One JSRuntime + JSContext kept alive across calls.
 ///
-/// QuickJS runtimes are not thread-safe and this wrapper adds no locking: a
-/// handle belongs to exactly one thread for its whole life. Embedders that need
-/// concurrency create one handle per worker thread — runtimes are fully
-/// independent, and nothing is shared between them.
+/// QuickJS runtimes are not thread-safe and this wrapper adds no locking: one
+/// thread at a time may be inside a handle. Which thread that is may change
+/// between calls — an embedder pooling a few handles behind a mutex and leasing
+/// them per call is a supported shape, and the common one.
+///
+/// What moving between threads costs is the stack base. `JS_NewRuntime` records
+/// the creating thread's stack top, and QuickJS measures recursion depth against
+/// it; on any other thread that distance is meaningless and the first call fails
+/// with "Maximum call stack size exceeded" long before real recursion. So every
+/// entry point below re-anchors with `JS_UpdateStackTop` before running JS.
 ///
 /// The context opaque points back here, which is how the shared `__host` bridge
 /// tells a persistent runtime (per-runtime callback) from a `qjs_eval` call
@@ -95,12 +100,13 @@ const Runtime = struct {
         self.deadline.expires_ns = deadline_disarmed;
     }
 
-    /// Single-thread ownership is a contract, not something the wrapper can
-    /// enforce cheaply on every call. Debug builds check it so a violation
-    /// surfaces during development instead of as heap corruption in production.
-    fn checkThread(self: *const Runtime) bool {
-        if (builtin.mode != .Debug) return true;
-        return self.owner_thread == std.Thread.getCurrentId();
+    /// Take this runtime for the current thread: re-anchor QuickJS's stack base
+    /// so recursion is measured from this thread's stack, not the creating
+    /// thread's. Cheap — a single store — and required on every entry, since the
+    /// wrapper cannot tell a re-entry from a handover.
+    fn enter(self: *Runtime) void {
+        c.JS_UpdateStackTop(self.rt);
+        self.owner_thread = std.Thread.getCurrentId();
     }
 };
 
@@ -177,7 +183,7 @@ export fn qjs_rt_load(
     output_ptr.* = null;
     output_len.* = 0;
     const self = handle orelse return -1;
-    if (!self.checkThread()) return -1;
+    self.enter();
 
     const source = c_allocator.dupeZ(u8, src[0..src_len]) catch return -1;
     defer c_allocator.free(source);
@@ -211,7 +217,7 @@ export fn qjs_rt_compile(
     output_ptr.* = null;
     output_len.* = 0;
     const self = handle orelse return -1;
-    if (!self.checkThread()) return -1;
+    self.enter();
 
     const source = c_allocator.dupeZ(u8, src[0..src_len]) catch return -1;
     defer c_allocator.free(source);
@@ -256,7 +262,7 @@ export fn qjs_rt_load_bytecode(
     output_ptr.* = null;
     output_len.* = 0;
     const self = handle orelse return -1;
-    if (!self.checkThread()) return -1;
+    self.enter();
 
     self.arm();
     defer self.disarm();
@@ -282,7 +288,7 @@ export fn qjs_rt_has_fn(
     name_len: usize,
 ) c_int {
     const self = handle orelse return -1;
-    if (!self.checkThread()) return -1;
+    self.enter();
 
     const fn_name = c_allocator.dupeZ(u8, name[0..name_len]) catch return -1;
     defer c_allocator.free(fn_name);
@@ -319,7 +325,7 @@ export fn qjs_rt_call(
     output_ptr.* = null;
     output_len.* = 0;
     const self = handle orelse return -1;
-    if (!self.checkThread()) return -1;
+    self.enter();
 
     const fn_name = c_allocator.dupeZ(u8, name[0..name_len]) catch return -1;
     defer c_allocator.free(fn_name);
